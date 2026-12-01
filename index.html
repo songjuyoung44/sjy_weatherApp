@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>지역별 날씨</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@300;400;600&display=swap">
+<style>
+  /* ===== 디자인 토큰: 라이트 테마 기본값 ===== */
+  :root {
+    --bg: #eef2f6;
+    --surface: #ffffff;
+    --ink: #14202e;
+    --muted: #5b6b7d;
+    --line: #d5dde6;
+    --accent: #e0a100;       /* 날씨 상태에 따라 JS가 data-sky로 바꿈 */
+    --cool: #4a86c5;
+    --font: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    box-sizing: border-box;
+    /* 모바일 노치/상태바 영역을 피하기 위한 안전 영역 패딩 */
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  /* 날씨 상태별 강조색 (JS에서 data-sky 속성만 바꾸면 색이 바뀜) */
+  :root[data-sky="clear"]  { --accent: #e0a100; }
+  :root[data-sky="cloudy"] { --accent: #6f8196; }
+  :root[data-sky="rain"]   { --accent: #2f7fd1; }
+  :root[data-sky="snow"]   { --accent: #5aa7c4; }
+
+  /* ===== 다크 테마: 시스템 설정을 따르되, 수동 선택이 있으면 그쪽을 우선 ===== */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #0f1722; --surface: #17212f; --ink: #e8eef5;
+      --muted: #93a3b6; --line: #28364a; --cool: #6aa6e0;
+    }
+    :root:not([data-theme="light"])[data-sky="clear"]  { --accent: #f2b824; }
+    :root:not([data-theme="light"])[data-sky="cloudy"] { --accent: #9fb0c4; }
+    :root:not([data-theme="light"])[data-sky="rain"]   { --accent: #5ba2ee; }
+    :root:not([data-theme="light"])[data-sky="snow"]   { --accent: #86c8e0; }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1722; --surface: #17212f; --ink: #e8eef5;
+    --muted: #93a3b6; --line: #28364a; --cool: #6aa6e0;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: env(safe-area-inset-top, 0px); }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: var(--font); line-height: 1.6;
+  }
+
+  /* ===== 레이아웃: 모바일 1열 → 넓은 화면 3열 ===== */
+  .app { max-width: 720px; margin: 0 auto; padding: 24px 20px 40px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 1.1rem; font-weight: 600; }
+  .date { color: var(--muted); font-size: .9rem; }
+
+  /* 현재 날씨 영역 */
+  .hero { margin: 28px 0 24px; }
+  .cond { display: flex; align-items: center; gap: 10px; font-size: 1.15rem; color: var(--accent); font-weight: 600; }
+  .cond .icon { font-size: 1.8rem; line-height: 1; }
+  .temp { font-size: clamp(5rem, 22vw, 8rem); font-weight: 300; line-height: 1; letter-spacing: -0.04em; margin: 8px 0 0; }
+  .temp sup { font-size: .35em; font-weight: 400; color: var(--muted); vertical-align: top; position: relative; top: .25em; margin-left: .05em; }
+
+  /* 최저~최고 기온 막대: 현재 기온이 범위 안 어디쯤인지 점으로 표시 */
+  .range { margin-top: 20px; }
+  .range-bar { position: relative; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--cool), var(--accent)); }
+  .range-dot { position: absolute; top: 50%; width: 18px; height: 18px; border-radius: 50%; background: var(--surface); border: 3px solid var(--ink); transform: translate(-50%, -50%); transition: left .4s ease; }
+  .range-labels { display: flex; justify-content: space-between; margin-top: 10px; font-size: .95rem; }
+  .range-labels span { color: var(--muted); }
+  .range-labels b { color: var(--ink); font-weight: 600; margin-left: 4px; }
+
+  /* 세부 지표 카드 */
+  .grid { display: grid; gap: 12px; grid-template-columns: 1fr; }
+  @media (min-width: 560px) { .grid { grid-template-columns: repeat(3, 1fr); } }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .card h2 { margin: 0 0 6px; font-size: .9rem; font-weight: 400; color: var(--muted); }
+  .value { font-size: 1.8rem; font-weight: 600; line-height: 1.2; }
+  .value small { font-size: .9rem; font-weight: 400; color: var(--muted); margin-left: 3px; }
+  .note { margin: 6px 0 0; font-size: .85rem; color: var(--muted); }
+  .meter { height: 6px; border-radius: 3px; background: var(--line); margin-top: 10px; overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--accent); transition: width .4s ease; }
+
+  /* 지역 선택 메뉴 */
+  .picker select { font: inherit; font-size: 1.1rem; font-weight: 600; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
+  .picker select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  /* 화면에는 보이지 않지만 스크린 리더는 읽는 텍스트 */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  footer { margin-top: 28px; font-size: .8rem; color: var(--muted); }
+
+  /* ===== 데이터 소스 선택 / 좌표 입력 / 오류 표시 ===== */
+  .source { margin-top: 16px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .seg button, .coords button { font: inherit; font-size: .9rem; color: var(--ink); background: var(--surface); border: 0; padding: 6px 16px; cursor: pointer; }
+  .seg button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+  .coords { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 12px; }
+  .coords[hidden] { display: none; }
+  .coords label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); }
+  .coords input { font: inherit; width: 8.5rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+  .coords button { border: 1px solid var(--line); border-radius: 8px; }
+  .coords button:disabled { opacity: .5; cursor: progress; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .badge { margin: 10px 0 0; font-size: .85rem; color: var(--muted); }
+  .error { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid #c0392b; background: color-mix(in srgb, #c0392b 14%, var(--surface)); font-size: .9rem; }
+  .error[hidden] { display: none; }
+  .error b { display: block; margin-bottom: 2px; }
+
+  /* ===== 현재 위치 / 즐겨찾기 ===== */
+  .loc { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+  .loc button, .fav-add button { font: inherit; font-size: .9rem; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  .loc button:disabled { opacity: .5; cursor: progress; }
+  .perm { font-size: .8rem; color: var(--muted); }
+  .fav-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .fav-add input { font: inherit; flex: 1 1 9rem; min-width: 0; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+  .chips { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--surface); }
+  .chip button { font: inherit; font-size: .9rem; color: var(--ink); background: transparent; border: 0; padding: 5px 12px; cursor: pointer; }
+  .chip button:last-child:not(:first-child) { padding: 5px 10px 5px 4px; color: var(--muted); }
+  .chips .empty { font-size: .85rem; color: var(--muted); }
+
+  /* ===== 단위 전환 / 새로고침 / 조회 정보 ===== */
+  .row2 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+  #refreshBtn { font: inherit; font-size: .9rem; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+  #refreshBtn:disabled { opacity: .5; cursor: progress; }
+  .fav-add[hidden], .chips[hidden] { display: none; }
+  .meta { margin: -8px 0 16px; font-size: .8rem; color: var(--muted); }
+  footer a { color: inherit; }
+
+  /* ===== 24시간 그래프 / 7일 예보 ===== */
+  .panel { margin-top: 12px; }
+  .panel h2 { margin: 0 0 10px; font-size: .95rem; font-weight: 600; color: var(--ink); }
+  .legend { display: flex; gap: 16px; font-size: .8rem; color: var(--muted); margin-bottom: 6px; }
+  .legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .legend .l-temp i { background: var(--accent); }
+  .legend .l-pop i { background: var(--cool); height: 10px; opacity: .6; }
+  /* 그래프가 화면보다 넓으면 이 영역 안에서만 가로 스크롤 */
+  .scroll { overflow-x: auto; }
+  #hourChart { display: block; width: 100%; min-width: 720px; height: auto; }
+  #hourChart text { font-family: var(--font); font-size: 14px; fill: var(--ink); text-anchor: middle; }
+  #hourChart .t-pop { font-size: 12px; fill: var(--muted); }
+  #hourChart .t-hour { fill: var(--muted); }
+  #hourChart .t-now { fill: var(--accent); font-weight: 600; }
+  #hourChart .line { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+  #hourChart .dot { fill: var(--surface); stroke: var(--accent); stroke-width: 2.5; }
+  #hourChart .bar { fill: var(--cool); opacity: .55; }
+  #hourChart .axis { stroke: var(--line); stroke-width: 1; }
+  .week { list-style: none; margin: 8px 0 0; padding: 0; }
+  .week li { display: grid; grid-template-columns: 3rem 3.6rem 2.4rem 1fr 2.4rem; align-items: center; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); font-size: .95rem; }
+  .week li:first-child { border-top: 0; }
+  .week .pop { color: var(--cool); font-size: .85rem; }
+  .week .lo { color: var(--muted); text-align: right; }
+  .week .hi { text-align: right; font-weight: 600; }
+  .track { position: relative; height: 6px; border-radius: 3px; background: var(--line); }
+  .track i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: linear-gradient(90deg, var(--cool), var(--accent)); }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main class="app">
+  <header>
+    <h1 class="sr">지역별 날씨</h1>
+    <label class="picker">
+      <span class="sr">지역 선택</span>
+      <select id="region"></select>
+    </label>
+    <span class="date" id="date"></span>
+  </header>
+
+  <!-- 데이터 소스: 모의 데이터 ↔ Open-Meteo API 전환, 위도·경도 입력, 오류 표시 -->
+  <section class="card source">
+    <div class="seg" role="group" aria-label="데이터 소스">
+      <button type="button" id="modeMock" aria-pressed="true">모의 데이터</button>
+      <button type="button" id="modeApi" aria-pressed="false">Open-Meteo API</button>
+    </div>
+    <form id="coordForm" class="coords" hidden>
+      <label>위도 <input id="lat" type="number" step="any" min="-90" max="90" required></label>
+      <label>경도 <input id="lon" type="number" step="any" min="-180" max="180" required></label>
+      <button type="submit" id="fetchBtn">조회</button>
+    </form>
+    <!-- 온도 단위 전환과 새로고침 -->
+    <div class="row2">
+      <div class="seg" role="group" aria-label="온도 단위">
+        <button type="button" id="unitC" aria-pressed="true">°C</button>
+        <button type="button" id="unitF" aria-pressed="false">°F</button>
+      </div>
+      <button type="button" id="refreshBtn">🔄 새로고침</button>
+    </div>
+
+    <!-- 도시 검색(Open-Meteo Geocoding API): API 모드에서만 표시 -->
+    <form id="searchForm" class="fav-add" hidden>
+      <input id="cityQ" type="search" maxlength="40" placeholder="도시 검색 (예: 부산, Tokyo)" aria-label="도시 이름 검색">
+      <button type="submit" id="searchBtn">🔎 검색</button>
+    </form>
+    <ul class="chips" id="cityResults" aria-label="도시 검색 결과" hidden></ul>
+
+    <!-- 현재 위치: 권한 상태를 함께 보여준다 -->
+    <div class="loc">
+      <button type="button" id="locBtn">📍 현재 위치 날씨</button>
+      <span class="perm" id="perm"></span>
+    </div>
+
+    <!-- 즐겨찾기: localStorage에 저장되고 다시 열어도 남는다 -->
+    <div class="fav-add">
+      <input id="favName" type="text" maxlength="20" placeholder="즐겨찾기 이름 (비우면 자동)" aria-label="즐겨찾기 이름">
+      <button type="button" id="favAdd">⭐ 이 위치 저장</button>
+    </div>
+    <ul class="chips" id="favList" aria-label="즐겨찾기 목록"></ul>
+    <p class="note" id="favMsg" role="status"></p>
+
+    <p class="badge" id="badge"></p>
+    <div class="error" id="error" role="alert" hidden><b id="errTitle"></b><span id="errMsg"></span></div>
+  </section>
+
+  <section class="hero" aria-live="polite">
+    <div class="cond"><span class="icon" id="icon" aria-hidden="true"></span><span id="label"></span></div>
+    <p class="temp"><span id="temp"></span><sup class="uu">°C</sup></p>
+
+    <div class="range">
+      <div class="range-bar"><div class="range-dot" id="dot"></div></div>
+      <div class="range-labels">
+        <span>최저<b id="min"></b></span>
+        <span>최고<b id="max"></b></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 위치 · 데이터 출처 · 조회 시각 -->
+  <div class="meta"><div id="mPlace"></div><div id="mSrc"></div></div>
+
+  <section class="grid">
+    <div class="card">
+      <h2>체감온도</h2>
+      <div class="value"><span id="feels"></span><small class="uu">°C</small></div>
+      <p class="note" id="feelsNote"></p>
+    </div>
+    <div class="card">
+      <h2>습도</h2>
+      <div class="value"><span id="humidity"></span><small>%</small></div>
+      <div class="meter"><i id="humBar"></i></div>
+    </div>
+    <div class="card">
+      <h2>풍속</h2>
+      <div class="value"><span id="wind"></span><small>m/s</small></div>
+      <p class="note" id="windNote"></p>
+    </div>
+  </section>
+
+  <!-- 24시간 예보: SVG 그래프는 JS가 renderHourly()에서 채운다 -->
+  <section class="card panel">
+    <h2>24시간 예보</h2>
+    <div class="legend"><span class="l-temp"><i></i>기온(<span class="uu">°C</span>)</span><span class="l-pop"><i></i>강수확률(%)</span></div>
+    <div class="scroll"><svg id="hourChart" viewBox="0 0 960 216" role="img" aria-label="24시간 기온 그래프"></svg></div>
+  </section>
+
+  <!-- 7일 예보: 목록은 JS가 renderWeekly()에서 채운다 -->
+  <section class="card panel">
+    <h2>7일 예보</h2>
+    <p class="note">💧 강수확률 · 막대는 최저~최고 기온 범위</p>
+    <ul class="week" id="week"></ul>
+  </section>
+
+  <footer>날씨 데이터: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). 모의 데이터 모드는 외부 요청 없이 동작합니다.</footer>
+</main>
+
+<script>
+  // ===== 1. 지역별 날씨 데이터 (객체 배열) =====
+  // 배열의 각 요소가 한 지역입니다. id는 선택 메뉴의 값, name은 화면에 보이는 이름,
+  // weather에는 그 지역의 날씨 값이 들어 있습니다.
+  // 실제 서비스에서는 API 응답(JSON)이 이 구조와 비슷한 형태로 들어옵니다.
+  const REGIONS = [
+    { id: "seoul",   name: "서울", weather: { sky: "clear",  label: "맑음", icon: "☀️", temp: 7,  min: -1, max: 9,  humidity: 38, wind: 3.2, windDir: "북서", feels: 4 } },
+    { id: "busan",   name: "부산", weather: { sky: "cloudy", label: "흐림", icon: "☁️", temp: 13, min: 9,  max: 16, humidity: 64, wind: 6.1, windDir: "남동", feels: 11 } },
+    { id: "jeju",    name: "제주", weather: { sky: "rain",   label: "비",   icon: "🌧️", temp: 12, min: 9,  max: 14, humidity: 88, wind: 9.4, windDir: "남서", feels: 8 } },
+    { id: "daejeon", name: "대전", weather: { sky: "snow",   label: "눈",   icon: "❄️", temp: -2, min: -6, max: 1,  humidity: 74, wind: 2.8, windDir: "북",   feels: -5 } }
+  ];
+
+  // ===== 1-2. 지역별 상세 예보 데이터 =====
+  // hourlyTemp / hourlyPop : 09시부터 24시간 동안의 시간별 기온(°C)과 강수확률(%)
+  // daily : 오늘부터 7일간의 최고(max)·최저(min) 기온과 강수확률(pop)
+  // 요일 이름은 데이터에 넣지 않고, 아래 renderWeekly()에서 날짜로 계산한다.
+  const FORECAST = {
+    seoul: {
+      hourlyTemp: [7,8,8,9,9,9,9,8,7,5,4,3,2,2,1, 1,0,0,-1,-1,-1,-1,0,2],
+      hourlyPop:  [0,0,0,0,5,5,5,10,10,10,15,15,10,10,10, 10,5,5,5,5,5,10,10,10],
+      daily: [{max:9,min:-1,pop:5},{max:8,min:-2,pop:10},{max:6,min:-3,pop:20},{max:3,min:-5,pop:60},{max:1,min:-6,pop:40},{max:4,min:-4,pop:10},{max:7,min:-2,pop:0}]
+    },
+    busan: {
+      hourlyTemp: [13,14,15,15,16,16,16,15,15,14,13,13,12,12,11, 11,10,10,10,9,9,9,10,12],
+      hourlyPop:  [20,20,25,25,30,30,30,35,35,30,30,25,25,25,20, 20,20,25,25,30,30,30,25,25],
+      daily: [{max:16,min:9,pop:30},{max:17,min:10,pop:20},{max:15,min:9,pop:50},{max:12,min:6,pop:60},{max:10,min:4,pop:20},{max:12,min:5,pop:10},{max:14,min:7,pop:10}]
+    },
+    jeju: {
+      hourlyTemp: [12,13,13,14,14,14,13,13,12,12,11,11,10,10,10, 10,9,9,9,9,9,10,10,11],
+      hourlyPop:  [90,90,85,80,80,75,70,70,65,60,60,55,50,50,45, 50,55,60,60,65,70,70,75,80],
+      daily: [{max:14,min:9,pop:90},{max:13,min:9,pop:70},{max:12,min:8,pop:60},{max:10,min:6,pop:80},{max:9,min:4,pop:50},{max:11,min:6,pop:30},{max:13,min:8,pop:20}]
+    },
+    daejeon: {
+      hourlyTemp: [-2,-1,0,1,1,1,0,0,-1,-2,-3,-3,-4,-4,-5, -5,-5,-6,-6,-6,-5,-4,-3,-2],
+      hourlyPop:  [70,70,65,60,55,50,50,45,45,40,40,35,35,30,30, 30,35,35,40,40,45,50,55,60],
+      daily: [{max:1,min:-6,pop:70},{max:2,min:-5,pop:50},{max:4,min:-4,pop:30},{max:0,min:-7,pop:60},{max:-1,min:-8,pop:40},{max:3,min:-6,pop:10},{max:5,min:-3,pop:0}]
+    }
+  };
+
+  // ===== 2. 유틸 함수 =====
+  // 음수 기온 앞에 오는 하이픈 대신 진짜 마이너스 기호(−)를 써서 읽기 좋게 만든다.
+  const fmt = (n) => String(n).replace("-", "−");
+
+  // 풍속(m/s)을 사람이 이해하기 쉬운 말로 바꾼다.
+  function windLevel(ms) {
+    if (ms < 4) return "약한 바람";
+    if (ms < 9) return "약간 강한 바람";
+    return "강한 바람";
+  }
+
+  // 체감온도와 실제 기온의 차이를 문장으로 만든다.
+  function feelsNote(temp, feels) {
+    const diff = feels - temp;
+    if (diff === 0) return "실제 기온과 같아요";
+    return `실제 기온보다 ${Math.abs(diff)}° ${diff < 0 ? "낮아요" : "높아요"}`;
+  }
+
+  // ===== 3. 화면 그리기 =====
+  // 데이터 객체 하나를 받아 각 요소의 텍스트와 스타일을 갱신한다.
+  function renderCurrent(d) {
+    // 날씨 상태에 맞는 강조색 적용 (CSS의 [data-sky] 규칙과 연결됨)
+    document.documentElement.dataset.sky = d.sky;
+
+    document.getElementById("icon").textContent = d.icon;
+    document.getElementById("label").textContent = d.label;
+    document.getElementById("temp").textContent = fmt(d.temp);
+    document.getElementById("min").textContent = fmt(d.min) + "°";
+    document.getElementById("max").textContent = fmt(d.max) + "°";
+    document.getElementById("feels").textContent = fmt(d.feels);
+    document.getElementById("feelsNote").textContent = feelsNote(d.temp, d.feels);
+    document.getElementById("humidity").textContent = d.humidity;
+    document.getElementById("wind").textContent = d.wind;
+    document.getElementById("windNote").textContent = `${d.windDir}풍 · ${windLevel(d.wind)}`;
+
+    // 현재 기온이 최저~최고 범위에서 몇 % 위치인지 계산해 점을 옮긴다.
+    const pos = ((d.temp - d.min) / ((d.max - d.min) || 1)) * 100;   // 최저=최고여도 0으로 나누지 않도록 보호
+    document.getElementById("dot").style.left = Math.min(100, Math.max(0, pos)) + "%";
+
+    // 습도 막대의 너비 = 습도 값
+    document.getElementById("humBar").style.width = d.humidity + "%";
+  }
+
+  // ===== 3-2. 24시간 기온·강수확률 SVG 그래프 =====
+  // 기온은 꺾은선, 강수확률은 아래쪽 막대로 한 SVG 안에 그린다.
+  function renderHourly(f) {
+    const START_HOUR = f.startHour ?? 9;                 // 예시 데이터의 기준 시각(09시)
+    const step = 40, W = step * 24;       // 시간 간격(40px) × 24칸 = viewBox 너비 960
+    const yTop = 40, yBot = 120;          // 기온 선이 그려지는 세로 범위
+    const base = 172, barMax = 44;        // 강수확률 막대의 바닥선, 100%일 때의 높이
+    const temps = f.hourlyTemp, pops = f.hourlyPop;
+    const tMin = Math.min(...temps), tMax = Math.max(...temps);
+
+    // 시간 인덱스 → x 좌표 (각 칸의 가운데)
+    const x = (i) => i * step + step / 2;
+    // 기온 → y 좌표 (높은 기온일수록 위쪽, 최저/최고를 범위 양 끝에 맞춤)
+    const y = (t) => yBot - ((t - tMin) / ((tMax - tMin) || 1)) * (yBot - yTop);
+
+    let bars = "", dots = "", texts = "";
+    temps.forEach((t, i) => {
+      const cx = x(i), cy = y(t);
+      const h = (pops[i] / 100) * barMax;         // 강수확률 → 막대 높이
+      const hour = (START_HOUR + i) % 24;         // 24시를 넘기면 0시로 돌아감
+      bars  += `<rect class="bar" x="${cx - 9}" y="${base - h}" width="18" height="${h}" rx="3"/>`;
+      dots  += `<circle class="dot" cx="${cx}" cy="${cy}" r="${i === 0 ? 6 : 4}"/>`;
+      texts += `<text x="${cx}" y="${cy - 12}">${fmt(t)}°</text>`;                       // 기온
+      texts += `<text class="t-pop" x="${cx}" y="${base + 18}">${pops[i]}%</text>`;      // 강수확률
+      texts += `<text class="t-hour${i === 0 ? " t-now" : ""}" x="${cx}" y="${base + 38}">${i === 0 ? "지금" : hour + "시"}</text>`; // 시각
+    });
+
+    // 모든 점을 이은 꺾은선
+    const line = `<polyline class="line" points="${temps.map((t, i) => x(i) + "," + y(t)).join(" ")}"/>`;
+    const axis = `<line class="axis" x1="0" x2="${W}" y1="${base}" y2="${base}"/>`;
+
+    const svg = document.getElementById("hourChart");
+    svg.innerHTML = axis + bars + line + dots + texts;   // 그리는 순서 = 겹치는 순서
+    svg.setAttribute("aria-label", `24시간 기온 그래프, 최저 ${tMin}도, 최고 ${tMax}도`);
+  }
+
+  // ===== 3-3. 7일 예보 목록 =====
+  function renderWeekly(f) {
+    // 서울 시간대 기준으로 요일 이름(월, 화...)을 만드는 포매터
+    const dayName = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", weekday: "short" });
+    // 7일 전체의 최저·최고 기온 → 막대 길이를 같은 기준으로 맞추기 위해 사용
+    const gMin = Math.min(...f.daily.map((d) => d.min));
+    const gMax = Math.max(...f.daily.map((d) => d.max));
+    const span = (gMax - gMin) || 1;
+
+    document.getElementById("week").innerHTML = f.daily.map((d, i) => {
+      const label = i === 0 ? "오늘" : i === 1 ? "내일" : dayName.format(d.date ? new Date(d.date + "T12:00:00Z") : new Date(Date.now() + i * 86400000));
+      const left = ((d.min - gMin) / span) * 100;      // 막대 시작 위치(%)
+      const width = ((d.max - d.min) / span) * 100;    // 막대 길이(%)
+      return `<li><span>${label}</span><span class="pop">💧${d.pop}%</span>` +
+             `<span class="lo">${fmt(d.min)}°</span>` +
+             `<span class="track"><i style="left:${left}%;width:${width}%"></i></span>` +
+             `<span class="hi">${fmt(d.max)}°</span></li>`;
+    }).join("");
+  }
+
+  // 시간별 그래프와 주간 목록을 한 번에 갱신
+  function renderForecastView(f) { renderHourly(f); renderWeekly(f); }
+
+  // ===== 4. 지역 선택 메뉴 =====
+  const select = document.getElementById("region");
+
+  // 배열을 하나씩 돌면서 <option>을 만들어 메뉴에 넣는다.
+  REGIONS.forEach((r) => {
+    const option = document.createElement("option");
+    option.value = r.id;
+    option.textContent = r.name;
+    select.appendChild(option);
+  });
+
+  // 메뉴 선택이 바뀌면 같은 id를 가진 지역을 배열에서 찾아 화면을 다시 그린다.
+  select.addEventListener("change", () => {
+    showRegion(select.value);   // 지역이 바뀌면 현재 데이터 소스(모의/API)에 맞게 다시 그림
+  });
+
+  // ===== 4-2. Open-Meteo API 연동 + 모의 데이터 모드 =====
+  // 지역별 위도·경도: 지역을 고르면 입력칸에 자동으로 채워진다.
+  const COORDS = { seoul: [37.5665, 126.978], busan: [35.1796, 129.0756], jeju: [33.4996, 126.5312], daejeon: [36.3504, 127.3845] };
+  const DIRS = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
+  let mode = 'mock';   // 현재 데이터 소스: 'mock'(모의 데이터) 또는 'api'(Open-Meteo)
+  let reqSeq = 0;      // 요청 번호: 늦게 도착한 이전 응답이 화면을 덮어쓰지 않게 구분한다.
+  const $ = (id) => document.getElementById(id);
+
+  // WMO 날씨 코드(Open-Meteo가 숫자로 줌) → 이 앱의 날씨 상태(색·이름·아이콘)
+  function codeToSky(c) {
+    if (c === 0) return { sky: 'clear', label: '맑음', icon: '☀️' };
+    if (c <= 2) return { sky: 'clear', label: '대체로 맑음', icon: '🌤️' };
+    if (c === 3) return { sky: 'cloudy', label: '흐림', icon: '☁️' };
+    if (c === 45 || c === 48) return { sky: 'cloudy', label: '안개', icon: '🌫️' };
+    if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82)) return { sky: 'rain', label: '비', icon: '🌧️' };
+    if ((c >= 71 && c <= 77) || c === 85 || c === 86) return { sky: 'snow', label: '눈', icon: '❄️' };
+    if (c >= 95) return { sky: 'rain', label: '뇌우', icon: '⛈️' };
+    return { sky: 'cloudy', label: '알 수 없음', icon: '☁️' };
+  }
+
+  // API 응답(JSON)을 모의 데이터와 같은 구조(weather, forecast)로 바꾼다.
+  // 이렇게 구조를 맞춰 두면 render(), renderForecast()를 그대로 재사용할 수 있다.
+  function fromApi(d) {
+    if (!d.current || !d.hourly || !d.daily) throw new Error('응답에 current/hourly/daily 항목이 없습니다.');
+    const c = d.current, s = codeToSky(c.weather_code), r = Math.round;
+    // 시간별 배열은 오늘 00시부터 시작하므로, 현재 시각이 있는 위치부터 24개를 자른다.
+    const start = Math.max(0, d.hourly.time.indexOf(c.time.slice(0, 13) + ':00'));
+    const temps = d.hourly.temperature_2m.slice(start, start + 24);
+    if (temps.length < 24) throw new Error('24시간 예보 데이터가 부족합니다.');
+    return {
+      weather: {
+        sky: s.sky, label: s.label, icon: s.icon,
+        temp: r(c.temperature_2m), feels: r(c.apparent_temperature),
+        min: r(d.daily.temperature_2m_min[0]), max: r(d.daily.temperature_2m_max[0]),
+        humidity: r(c.relative_humidity_2m), wind: r(c.wind_speed_10m * 10) / 10,
+        windDir: DIRS[r(c.wind_direction_10m / 45) % 8]
+      },
+      forecast: {
+        startHour: Number(c.time.slice(11, 13)),   // 그래프의 첫 시각 = 현재 시각(현지)
+        hourlyTemp: temps.map(r),
+        hourlyPop: d.hourly.precipitation_probability.slice(start, start + 24).map((v) => v ?? 0),
+        daily: d.daily.time.map((date, i) => ({
+          date, max: r(d.daily.temperature_2m_max[i]), min: r(d.daily.temperature_2m_min[i]),
+          pop: d.daily.precipitation_probability_max[i] ?? 0
+        }))
+      },
+      time: c.time
+    };
+  }
+
+  // 상태 표시 도우미 (사용자 데이터는 textContent로만 넣어 HTML로 해석되지 않게 한다)
+  function setBadge(t) { $('badge').textContent = t; }
+  function clearError() { $('error').hidden = true; }
+  function showError(title, msg) { $('errTitle').textContent = title; $('errMsg').textContent = msg; $('error').hidden = false; }
+
+  // 오류 종류별로 원인과 해결 방법을 알려 주는 문구를 만든다.
+  function explain(e) {
+    if (e.name === 'AbortError') return ['응답 시간 초과', '10초 안에 Open-Meteo 서버가 응답하지 않았습니다. 잠시 후 다시 조회해 보세요.'];
+    if (e.http) return ['서버 오류 (HTTP ' + e.http + ')', e.reason || 'Open-Meteo가 요청을 처리하지 못했습니다. 좌표와 호출 한도를 확인하세요.'];
+    if (e instanceof TypeError) return ['네트워크 요청 실패', '인터넷 연결을 확인하세요. 호스팅된 미리보기처럼 외부 요청을 막는 환경에서는 요청 자체가 차단됩니다. 이 경우 HTML 파일을 내 컴퓨터에서 직접 열어 사용하세요.'];
+    return ['데이터 처리 오류', e.message];
+  }
+
+  // Open-Meteo에서 현재 날씨와 예보를 가져와 화면을 갱신한다.
+  async function loadApi() {
+    const lat = parseFloat($('lat').value), lon = parseFloat($('lon').value);
+    // 1) 입력값 검사: 범위를 벗어나면 요청을 보내지 않는다.
+    if (!(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180)) {
+      showError('좌표 오류', '위도는 -90~90, 경도는 -180~180 범위의 숫자여야 합니다.');
+      return;
+    }
+    const seq = ++reqSeq, ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);   // 10초 안에 응답이 없으면 중단
+    clearError(); setBadge('Open-Meteo에서 불러오는 중…'); $('fetchBtn').disabled = $('refreshBtn').disabled = true;
+    try {
+      // 2) 요청 주소 만들기: 필요한 항목만 골라 요청하고, 풍속 단위는 m/s, 시간대는 좌표에 맞게 자동 설정
+      const q = new URLSearchParams({
+        latitude: lat, longitude: lon, timezone: 'auto', forecast_days: 7, wind_speed_unit: 'ms',
+        current: 'temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m',
+        hourly: 'temperature_2m,precipitation_probability',
+        daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+      });
+      const res = await fetch('https://api.open-meteo.com/v1/forecast?' + q, { signal: ctrl.signal });
+      // 3) HTTP 오류(400, 429 등)면 서버가 준 사유(reason)를 읽어 함께 던진다.
+      if (!res.ok) {
+        const err = new Error('HTTP ' + res.status);
+        err.http = res.status;
+        try { err.reason = (await res.json()).reason; } catch (_) { /* 본문이 JSON이 아니면 무시 */ }
+        throw err;
+      }
+      const out = fromApi(await res.json());
+      if (seq !== reqSeq) return;   // 그 사이 다른 요청/모드 전환이 있었다면 이 결과는 버린다.
+      render(out.weather); renderForecast(out.forecast);
+      setMeta('Open-Meteo (open-meteo.com)', out.time.replace('T', ' ') + ' (현지 시각)');
+      setBadge('Open-Meteo · 위도 ' + lat + ', 경도 ' + lon + ' · 관측 ' + out.time.replace('T', ' ') + ' (현지 시각)');
+    } catch (e) {
+      if (seq !== reqSeq) return;
+      const [title, msg] = explain(e);
+      showError(title, msg);
+      setBadge('조회에 실패했습니다. 화면의 값은 이전에 표시하던 데이터입니다.');
+    } finally {
+      clearTimeout(timer); $('fetchBtn').disabled = $('refreshBtn').disabled = false;
+    }
+  }
+
+  // 모의 데이터로 화면 그리기 (외부 요청 없음)
+  function showMock(id) {
+    reqSeq++;   // 진행 중이던 API 요청의 결과는 무시
+    render(REGIONS.find((r) => r.id === id).weather);
+    renderForecast(FORECAST[id]);
+    setMeta('모의 데이터(학습용 예시 값)');
+    clearError(); setBadge('모의 데이터 · 학습용 예시 값입니다.');
+  }
+
+  // 지역을 고르면 좌표 입력칸을 채우고, 현재 모드에 맞는 방식으로 화면을 갱신한다.
+  function showRegion(id) {
+    $('lat').value = COORDS[id][0]; $('lon').value = COORDS[id][1];
+    place = REGIONS.find((r) => r.id === id).name;   // 조회 정보에 표시할 위치 이름
+    if (mode === 'api') loadApi(); else showMock(id);
+  }
+
+  // 모드 전환: 버튼 상태, 좌표 입력 폼 표시 여부, 데이터를 함께 바꾼다.
+  function setMode(m) {
+    mode = m;
+    $('modeMock').setAttribute('aria-pressed', String(m === 'mock'));
+    $('modeApi').setAttribute('aria-pressed', String(m === 'api'));
+    $('coordForm').hidden = m !== 'api';
+    $('searchForm').hidden = m !== 'api';   // 도시 검색은 외부 요청이 필요하므로 API 모드에서만
+    if (m !== 'api') $('cityResults').hidden = true;
+    showRegion(select.value);
+  }
+  $('modeMock').addEventListener('click', () => setMode('mock'));
+  $('modeApi').addEventListener('click', () => setMode('api'));
+  $('coordForm').addEventListener('submit', (e) => { e.preventDefault(); place = '직접 입력한 좌표'; loadApi(); });   // 직접 입력한 좌표로 조회
+
+  // ===== 4-3. 현재 위치(Geolocation) + 즐겨찾기(localStorage) =====
+  const FAV_KEY = 'weather.favorites.v1';   // localStorage에 저장할 때 쓰는 이름
+  const MAX_FAVS = 12;
+
+  // 저장소에서 읽은 값은 형식이 망가졌을 수 있으므로 항목마다 검사해 버린다.
+  const validFav = (f) => f && typeof f.id === 'string' && typeof f.name === 'string' &&
+    Number.isFinite(f.lat) && Number.isFinite(f.lon) && Math.abs(f.lat) <= 90 && Math.abs(f.lon) <= 180;
+
+  // localStorage는 비공개 브라우징·저장소 차단 등으로 예외가 날 수 있어 항상 try/catch로 감싼다.
+  function loadFavs() {
+    try {
+      const list = JSON.parse(localStorage.getItem(FAV_KEY) || '[]');
+      return Array.isArray(list) ? list.filter(validFav).slice(0, MAX_FAVS) : [];
+    } catch (_) { return []; }   // 저장된 값이 없거나 읽을 수 없으면 빈 목록으로 시작
+  }
+  function saveFavs(list) {
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(list)); return true; } catch (_) { return false; }
+  }
+  let favs = loadFavs();
+
+  // 두 좌표 사이의 거리(km): 하버사인 공식
+  function distKm(lat1, lon1, lat2, lon2) {
+    const rad = Math.PI / 180, dLat = (lat2 - lat1) * rad, dLon = (lon2 - lon1) * rad;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.sqrt(h));
+  }
+  // 모의 데이터에는 4개 지역밖에 없으므로, 임의 좌표는 가장 가까운 지역을 찾아 보여준다.
+  function nearestRegion(lat, lon) {
+    return REGIONS.map((r) => ({ r, km: distKm(lat, lon, COORDS[r.id][0], COORDS[r.id][1]) }))
+      .sort((a, b) => a.km - b.km)[0];
+  }
+
+  // 좌표를 적용: API 모드면 그 좌표로 조회, 모의 모드면 가장 가까운 모의 지역을 표시
+  function applyCoords(lat, lon, label) {
+    $('lat').value = lat; $('lon').value = lon;
+    place = label;
+    if (mode === 'api') { loadApi(); return; }
+    const n = nearestRegion(lat, lon);
+    select.value = n.r.id;   // 프로그램으로 바꾼 값은 change 이벤트를 일으키지 않는다.
+    showMock(n.r.id);
+    setBadge('모의 데이터 · ' + label + '에서 가장 가까운 모의 지역은 ' + n.r.name + '(약 ' + Math.round(n.km) + 'km)입니다.');
+  }
+
+  // --- 위치 권한 확인 ---
+  // 'granted'(허용) / 'denied'(차단) / 'prompt'(아직 묻지 않음) / 'unsupported'(지원 안 함)
+  async function locationPermission() {
+    if (!navigator.geolocation) return 'unsupported';
+    if (!navigator.permissions) return 'prompt';   // Permissions API가 없으면 요청해 봐야 알 수 있다.
+    try { return (await navigator.permissions.query({ name: 'geolocation' })).state; } catch (_) { return 'prompt'; }
+  }
+  async function updatePerm() {
+    const label = { granted: '허용됨', denied: '차단됨', prompt: '처음 사용 시 확인 창이 열립니다', unsupported: '지원 안 함' };
+    $('perm').textContent = '위치 권한: ' + label[await locationPermission()];
+  }
+
+  function explainGeo(e) {
+    if (e && e.code === 1) return ['위치 권한이 거부되었습니다', '브라우저 주소창의 사이트 설정에서 위치를 ‘허용’으로 바꾼 뒤 다시 시도하세요. 호스팅된 미리보기처럼 위치 기능을 막는 환경이라면 HTML 파일을 직접 열어 사용하세요.'];
+    if (e && e.code === 2) return ['위치를 확인할 수 없습니다', '기기의 위치 서비스(GPS, Wi-Fi)가 꺼져 있거나 신호가 약할 수 있습니다.'];
+    if (e && e.code === 3) return ['위치 확인 시간 초과', '10초 안에 위치를 받지 못했습니다. 다시 시도해 주세요.'];
+    return ['위치 오류', (e && e.message) || '알 수 없는 오류입니다.'];
+  }
+
+  // --- 현재 위치 날씨 ---
+  async function useMyLocation() {
+    clearError();
+    const state = await locationPermission();
+    if (state === 'unsupported') { showError('위치 기능 지원 안 함', '이 브라우저는 위치 조회(Geolocation)를 지원하지 않습니다.'); updatePerm(); return; }
+    // 이미 차단된 상태면 요청해도 확인 창이 뜨지 않으므로, 바로 해결 방법을 안내한다.
+    if (state === 'denied') { const [t, m] = explainGeo({ code: 1 }); showError(t, m); return; }
+    $('locBtn').disabled = true; setBadge('현재 위치를 확인하는 중…');
+    try {
+      const pos = await new Promise((ok, fail) =>
+        navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }));
+      // 소수점 4자리(약 10m)까지만 쓴다. 더 자세한 위치를 화면에 남기지 않기 위함이다.
+      applyCoords(+pos.coords.latitude.toFixed(4), +pos.coords.longitude.toFixed(4), '현재 위치');
+    } catch (e) {
+      const [t, m] = explainGeo(e);
+      showError(t, m); setBadge('현재 위치를 가져오지 못했습니다. 화면의 값은 이전 데이터입니다.');
+    } finally {
+      $('locBtn').disabled = false; updatePerm();
+    }
+  }
+
+  // --- 즐겨찾기 ---
+  function renderFavs() {
+    const ul = $('favList'); ul.textContent = '';
+    if (!favs.length) {
+      const li = document.createElement('li'); li.className = 'empty';
+      li.textContent = '저장한 위치가 없습니다. 위치를 고른 뒤 ‘이 위치 저장’을 눌러 보세요.';
+      ul.appendChild(li); return;
+    }
+    favs.forEach((f) => {
+      const li = document.createElement('li'); li.className = 'chip';
+      const go = document.createElement('button'); go.type = 'button';
+      go.textContent = f.name;                                    // 사용자가 쓴 이름은 textContent로만 넣는다.
+      go.title = '위도 ' + f.lat + ', 경도 ' + f.lon;
+      go.addEventListener('click', () => applyCoords(f.lat, f.lon, f.name));
+      const del = document.createElement('button'); del.type = 'button';
+      del.textContent = '×'; del.setAttribute('aria-label', f.name + ' 삭제');
+      del.addEventListener('click', () => removeFav(f.id));
+      li.append(go, del); ul.appendChild(li);
+    });
+  }
+
+  function addFav() {
+    clearError();
+    const lat = parseFloat($('lat').value), lon = parseFloat($('lon').value);
+    if (!(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180)) { showError('좌표 오류', '저장하려면 위도·경도가 올바른 숫자여야 합니다.'); return; }
+    const la = +lat.toFixed(4), lo = +lon.toFixed(4);
+    const dup = favs.find((f) => Math.abs(f.lat - la) < 0.0001 && Math.abs(f.lon - lo) < 0.0001);
+    if (dup) { showError('이미 저장된 위치입니다', '‘' + dup.name + '’(으)로 저장되어 있습니다.'); return; }
+    if (favs.length >= MAX_FAVS) { showError('저장 한도 초과', '즐겨찾기는 최대 ' + MAX_FAVS + '개까지 저장할 수 있습니다. 하나를 삭제한 뒤 다시 시도하세요.'); return; }
+    // 이름을 비웠으면 5km 이내 지역 이름, 아니면 '내 위치'로 자동 지정
+    const n = nearestRegion(la, lo);
+    const name = $('favName').value.trim() || (n.km < 5 ? n.r.name : '내 위치');
+    favs.push({ id: Date.now().toString(36), name, lat: la, lon: lo });
+    $('favName').value = ''; renderFavs();
+    if (saveFavs(favs)) $('favMsg').textContent = '‘' + name + '’을(를) 즐겨찾기에 저장했습니다.';
+    else { $('favMsg').textContent = ''; showError('브라우저 저장소를 사용할 수 없습니다', '즐겨찾기가 이 화면에서만 유지되고, 새로고침하면 사라집니다.'); }
+  }
+
+  function removeFav(id) {
+    const gone = favs.find((f) => f.id === id);
+    favs = favs.filter((f) => f.id !== id);
+    renderFavs();
+    saveFavs(favs);
+    $('favMsg').textContent = gone ? '‘' + gone.name + '’을(를) 삭제했습니다.' : '';
+  }
+
+  $('locBtn').addEventListener('click', useMyLocation);
+  $('favAdd').addEventListener('click', addFav);
+  renderFavs();   // 페이지를 열 때 저장된 즐겨찾기를 불러와 표시
+  updatePerm();   // 페이지를 열 때 위치 권한 상태 표시
+  // 사용자가 브라우저 설정에서 권한을 바꾸면 표시도 함께 갱신
+  if (navigator.permissions) navigator.permissions.query({ name: 'geolocation' }).then((st) => { st.onchange = updatePerm; }).catch(() => {});
+
+  // ===== 4-4. 단위 변환 · 새로고침 · 조회 시각/출처 · 도시 검색 =====
+  const UNIT_KEY = 'weather.unit.v1';
+  // unit: 현재 표시 단위, place: 지금 보고 있는 위치 이름, last*: 마지막으로 받은 원본(섭씨) 데이터
+  let unit = 'C', place = '', lastWeather = null, lastForecast = null, geoSeq = 0;
+  try { if (localStorage.getItem(UNIT_KEY) === 'F') unit = 'F'; } catch (_) { /* 저장소를 못 쓰면 기본값 섭씨 */ }
+
+  // 데이터는 항상 섭씨로 보관하고, 화면에 그릴 때만 화씨로 변환한다. (재조회 없이 단위를 바꿀 수 있다)
+  const conv = (c) => (unit === 'F' ? Math.round(c * 9 / 5 + 32) : c);
+
+  // 기존 render()/renderForecast()를 감싼 래퍼: 원본을 저장한 뒤 변환된 값으로 그린다.
+  function render(d) {
+    lastWeather = d;
+    renderCurrent({ ...d, temp: conv(d.temp), min: conv(d.min), max: conv(d.max), feels: conv(d.feels) });
+  }
+  function renderForecast(f) {
+    lastForecast = f;
+    renderForecastView({ ...f, hourlyTemp: f.hourlyTemp.map(conv), daily: f.daily.map((x) => ({ ...x, min: conv(x.min), max: conv(x.max) })) });
+  }
+
+  function setUnit(u) {
+    unit = u;
+    try { localStorage.setItem(UNIT_KEY, u); } catch (_) { /* 저장 실패는 무시: 이번 방문에만 적용 */ }
+    $('unitC').setAttribute('aria-pressed', String(u === 'C'));
+    $('unitF').setAttribute('aria-pressed', String(u === 'F'));
+    document.querySelectorAll('.uu').forEach((el) => { el.textContent = '°' + u; });   // 화면의 단위 기호 교체
+    if (lastWeather) { render(lastWeather); renderForecast(lastForecast); }
+  }
+  $('unitC').addEventListener('click', () => setUnit('C'));
+  $('unitF').addEventListener('click', () => setUnit('F'));
+
+  // 조회 시각과 데이터 출처 표시 (조회 시각은 이 브라우저의 현재 시각)
+  const timeFmt = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'medium' });
+  function setMeta(source, observed) {
+    $('mPlace').textContent = '위치: ' + (place || '-') + ' (위도 ' + $('lat').value + ', 경도 ' + $('lon').value + ')';
+    $('mSrc').textContent = '데이터 출처: ' + source + ' · 조회 시각: ' + timeFmt.format(new Date()) + (observed ? ' · 관측 기준: ' + observed : '');
+  }
+
+  // 새로고침: API 모드면 다시 조회, 모의 모드면 현재 지역을 다시 그리고 조회 시각을 갱신
+  $('refreshBtn').addEventListener('click', () => { if (mode === 'api') loadApi(); else showMock(select.value); });
+
+  // --- 도시 검색: Open-Meteo Geocoding API ---
+  // 도시 이름 → 후보 목록(위도·경도 포함). 후보를 고르면 그 좌표로 날씨를 조회한다.
+  async function searchCity(ev) {
+    ev.preventDefault();
+    const name = $('cityQ').value.trim();
+    if (name.length < 2) { showError('검색어 오류', '도시 이름을 2글자 이상 입력하세요.'); return; }
+    const seq = ++geoSeq, ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 10000);
+    clearError(); $('searchBtn').disabled = true; $('cityResults').hidden = true;
+    try {
+      const q = new URLSearchParams({ name, count: 6, language: 'ko', format: 'json' });
+      const res = await fetch('https://geocoding-api.open-meteo.com/v1/search?' + q, { signal: ctrl.signal });
+      if (!res.ok) {
+        const err = new Error('HTTP ' + res.status); err.http = res.status;
+        try { err.reason = (await res.json()).reason; } catch (_) { /* JSON이 아니면 무시 */ }
+        throw err;
+      }
+      // 검색 결과가 없으면 응답에 results 항목 자체가 없다. 좌표가 숫자인 항목만 쓴다.
+      const list = ((await res.json()).results || []).filter((r) => Number.isFinite(r.latitude) && Number.isFinite(r.longitude));
+      if (seq !== geoSeq) return;
+      if (!list.length) { showError('검색 결과 없음', '‘' + name + '’과(와) 일치하는 도시를 찾지 못했습니다. 철자를 확인하거나 영문 이름으로 검색해 보세요.'); return; }
+      renderCities(list);
+    } catch (e) {
+      if (seq !== geoSeq) return;
+      const [t, m] = explain(e);   // API 오류 설명 함수를 그대로 재사용
+      showError('도시 검색 실패: ' + t, m);
+    } finally {
+      clearTimeout(timer); $('searchBtn').disabled = false;
+    }
+  }
+
+  function renderCities(list) {
+    const ul = $('cityResults'); ul.textContent = '';
+    list.forEach((r) => {
+      const li = document.createElement('li'); li.className = 'chip';
+      const b = document.createElement('button'); b.type = 'button';
+      b.textContent = [r.name, r.admin1, r.country].filter(Boolean).join(', ');   // 예: 부산, 부산광역시, 대한민국
+      b.title = '위도 ' + r.latitude + ', 경도 ' + r.longitude;
+      b.addEventListener('click', () => {
+        ul.hidden = true;
+        $('favName').value = r.name;   // 즐겨찾기 이름 칸에 미리 채워 둔다.
+        applyCoords(+r.latitude.toFixed(4), +r.longitude.toFixed(4), r.name);
+      });
+      li.appendChild(b); ul.appendChild(li);
+    });
+    ul.hidden = false;
+  }
+  $('searchForm').addEventListener('submit', searchCity);
+
+  setUnit(unit);   // 저장된 단위를 버튼과 단위 기호에 반영
+
+  // ===== 5. 오늘 날짜 표시 (서울 시간대 기준) =====
+  document.getElementById("date").textContent = new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", weekday: "long"
+  }).format(new Date());
+
+  // ===== 6. 첫 화면: 배열의 첫 번째 지역(서울)으로 시작 =====
+  showRegion(REGIONS[0].id);
+</script>
+</body>
+</html>
